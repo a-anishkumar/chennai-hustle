@@ -13,13 +13,21 @@
  *   node scripts/downloadSketchfabAssets.mjs auto_rickshaw mtc_bus
  */
 
+import dns from 'dns';
 import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'fs';
 import { dirname, extname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { syncManifest } from './syncSketchfabManifest.mjs';
 
+// Avoid Node/Windows IPv6 dual-stack ETIMEDOUT against multi-homed CDN endpoints
+dns.setDefaultResultOrder('ipv4first');
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 function loadEnvToken() {
   if (process.env.SKETCHFAB_API_TOKEN) return process.env.SKETCHFAB_API_TOKEN.trim();
@@ -60,6 +68,40 @@ function findLargestGlb(dir) {
   return best;
 }
 
+async function fetchJsonWithRetry(url, token, retries = 3) {
+  let lastErr;
+  for (let i = 0; i < retries; i++) {
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Token ${token}` },
+        signal: AbortSignal.timeout(25000),
+      });
+      return res;
+    } catch (e) {
+      lastErr = e;
+      await sleep(800 * (i + 1));
+    }
+  }
+  throw lastErr;
+}
+
+async function downloadFileToPath(url, destFile) {
+  // Try Node fetch first (with IPv4 + 60s timeout); fall back to curl -4 on CDN socket timeout
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    writeFileSync(destFile, buf);
+    return;
+  } catch (err) {
+    if (process.platform === 'win32') {
+      execFileSync('curl.exe', ['-4', '-fsSL', '--max-time', '90', '-o', destFile, url], { stdio: 'pipe' });
+      return;
+    }
+    throw err;
+  }
+}
+
 async function main() {
   const token = loadEnvToken();
   if (!token) {
@@ -73,76 +115,74 @@ async function main() {
 
   for (const item of targets) {
     const destPath = join(ROOT, 'public', item.localPath);
-    if (existsSync(destPath)) {
+    const destGltf = destPath.replace(/\.glb$/i, '/scene.gltf');
+    if (existsSync(destPath) || existsSync(destGltf)) {
       console.log(`[SKIP] ${item.id} already present`);
       continue;
     }
 
-    const metaRes = await fetch(`https://api.sketchfab.com/v3/models/${item.uid}`, {
-      headers: { Authorization: `Token ${token}` },
-    });
-    if (!metaRes.ok) {
-      console.error(`[FAIL] ${item.id} metadata HTTP ${metaRes.status}`);
-      continue;
-    }
-    const meta = await metaRes.json();
-    const label = meta.license?.label || '';
-    if (!meta.isDownloadable || label.includes('NonCommercial')) {
-      console.error(`[REJECT] ${item.id} not downloadable or non-commercial (${label})`);
-      continue;
-    }
-
-    const dlRes = await fetch(`https://api.sketchfab.com/v3/models/${item.uid}/download`, {
-      headers: { Authorization: `Token ${token}` },
-    });
-    if (!dlRes.ok) {
-      console.error(`[FAIL] ${item.id} download API HTTP ${dlRes.status}: ${await dlRes.text()}`);
-      continue;
-    }
-    const dlJson = await dlRes.json();
-    const archiveUrl = dlJson.glb?.url || dlJson.gltf?.url;
-    if (!archiveUrl) {
-      console.error(`[FAIL] ${item.id} returned no glb/gltf archive URL`);
-      continue;
-    }
-
-    const fileRes = await fetch(archiveUrl);
-    if (!fileRes.ok) {
-      console.error(`[FAIL] ${item.id} archive fetch HTTP ${fileRes.status}`);
-      continue;
-    }
-    const buf = Buffer.from(await fileRes.arrayBuffer());
-    mkdirSync(dirname(destPath), { recursive: true });
-
-    if (dlJson.glb?.url && !archiveUrl.includes('.zip')) {
-      writeFileSync(destPath, buf);
-      console.log(`[OK] Downloaded GLB -> ${item.localPath}`);
-    } else {
-      const tmpDir = join(ROOT, '.tmp-sketchfab', item.id);
-      const tmpZip = join(tmpDir, 'model.zip');
-      mkdirSync(tmpDir, { recursive: true });
-      writeFileSync(tmpZip, buf);
-      if (process.platform === 'win32') {
-        execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -Path '${tmpZip}' -DestinationPath '${tmpDir}' -Force`]);
-      } else {
-        execFileSync('unzip', ['-o', tmpZip, '-d', tmpDir]);
+    try {
+      const metaRes = await fetchJsonWithRetry(`https://api.sketchfab.com/v3/models/${item.uid}`, token);
+      if (!metaRes.ok) {
+        console.error(`[FAIL] ${item.id} metadata HTTP ${metaRes.status}`);
+        continue;
       }
-      const glbFile = findLargestGlb(tmpDir);
-      if (glbFile) {
-        copyFileSync(glbFile, destPath);
-        console.log(`[OK] Extracted GLB -> ${item.localPath}`);
+      const meta = await metaRes.json();
+      const label = meta.license?.label || '';
+      if (!meta.isDownloadable || label.includes('NonCommercial')) {
+        console.error(`[REJECT] ${item.id} not downloadable or non-commercial (${label})`);
+        continue;
+      }
+
+      const dlRes = await fetchJsonWithRetry(`https://api.sketchfab.com/v3/models/${item.uid}/download`, token);
+      if (!dlRes.ok) {
+        console.error(`[FAIL] ${item.id} download API HTTP ${dlRes.status}: ${await dlRes.text()}`);
+        continue;
+      }
+      const dlJson = await dlRes.json();
+      const isDirectGlb = Boolean(dlJson.glb?.url && !dlJson.glb.url.includes('.zip'));
+      const archiveUrl = dlJson.glb?.url || dlJson.gltf?.url;
+      if (!archiveUrl) {
+        console.error(`[FAIL] ${item.id} returned no glb/gltf archive URL`);
+        continue;
+      }
+
+      mkdirSync(dirname(destPath), { recursive: true });
+
+      if (isDirectGlb) {
+        await downloadFileToPath(archiveUrl, destPath);
+        console.log(`[OK] Downloaded GLB -> ${item.localPath}`);
       } else {
-        const destGltfDir = destPath.replace(/\.glb$/i, '');
-        mkdirSync(destGltfDir, { recursive: true });
+        const tmpDir = join(ROOT, '.tmp-sketchfab', item.id);
+        const tmpZip = join(tmpDir, 'model.zip');
+        mkdirSync(tmpDir, { recursive: true });
+        await downloadFileToPath(archiveUrl, tmpZip);
         if (process.platform === 'win32') {
-          execFileSync('powershell', ['-NoProfile', '-Command', `Copy-Item -Path '${tmpDir}/*' -Destination '${destGltfDir}' -Recurse -Force`]);
+          execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -Path '${tmpZip}' -DestinationPath '${tmpDir}' -Force`]);
         } else {
-          execFileSync('cp', ['-r', `${tmpDir}/.`, destGltfDir]);
+          execFileSync('unzip', ['-o', tmpZip, '-d', tmpDir]);
         }
-        rmSync(join(destGltfDir, 'model.zip'), { force: true });
-        console.log(`[OK] Extracted glTF archive -> ${item.localPath.replace(/\.glb$/i, '')}/scene.gltf`);
+        rmSync(tmpZip, { force: true });
+
+        const glbFile = findLargestGlb(tmpDir);
+        if (glbFile) {
+          copyFileSync(glbFile, destPath);
+          console.log(`[OK] Extracted GLB -> ${item.localPath}`);
+        } else {
+          const destGltfDir = destPath.replace(/\.glb$/i, '');
+          mkdirSync(destGltfDir, { recursive: true });
+          if (process.platform === 'win32') {
+            execFileSync('powershell', ['-NoProfile', '-Command', `Copy-Item -Path '${tmpDir}/*' -Destination '${destGltfDir}' -Recurse -Force`]);
+          } else {
+            execFileSync('cp', ['-r', `${tmpDir}/.`, destGltfDir]);
+          }
+          console.log(`[OK] Extracted glTF archive -> ${item.localPath.replace(/\.glb$/i, '')}/scene.gltf`);
+        }
+        rmSync(tmpDir, { recursive: true, force: true });
       }
-      rmSync(tmpDir, { recursive: true, force: true });
+      await sleep(300);
+    } catch (err) {
+      console.error(`[ERROR] ${item.id}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

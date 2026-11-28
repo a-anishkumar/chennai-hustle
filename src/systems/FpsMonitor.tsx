@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useGameStore } from './gameStore';
+import type { VehicleType } from './SaveSystem';
 
 export function FpsMonitor() {
+  const { gl } = useThree();
   const frames = useRef(0);
   const elapsed = useRef(0);
   const lowFpsStreak = useRef(0);
@@ -14,6 +16,28 @@ export function FpsMonitor() {
     const s = useGameStore.getState();
     if (s.quality === 'medium' && recommended !== 'medium') {
       s.setQuality(recommended);
+    }
+
+    if (import.meta.env.DEV) {
+      (window as unknown as Record<string, unknown>).__CHENNAI_DEV_PREVIEW__ = (opts: {
+        pos?: [number, number, number];
+        vehicle?: VehicleType;
+        timeOfDay?: number;
+      }) => {
+        const cur = useGameStore.getState();
+        useGameStore.setState({
+          ...(opts.pos ? { pendingTeleport: opts.pos } : {}),
+          ...(opts.vehicle
+            ? {
+                currentVehicle: opts.vehicle,
+                unlockedVehicles: cur.unlockedVehicles.includes(opts.vehicle)
+                  ? cur.unlockedVehicles
+                  : [...cur.unlockedVehicles, opts.vehicle],
+              }
+            : {}),
+          ...(opts.timeOfDay !== undefined ? { timeOfDay: opts.timeOfDay } : {}),
+        });
+      };
     }
   }, []);
 
@@ -45,6 +69,8 @@ export function FpsMonitor() {
         timeOfDay: s.timeOfDay,
         currentVehicle: s.currentVehicle,
         money: s.money,
+        drawCalls: gl.info.render.calls,
+        triangles: gl.info.render.triangles,
       };
     }
   });

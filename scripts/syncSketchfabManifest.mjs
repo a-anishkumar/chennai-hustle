@@ -58,9 +58,13 @@ export function syncManifest() {
   if (existsSync(REPORT_PATH)) {
     let report = readFileSync(REPORT_PATH, 'utf8');
     for (const e of entries) {
-      const statusText = available[e.id] ? 'Downloaded' : 'Awaiting manual download';
-      const rowRe = new RegExp(`(\\|[^\\n]*\\\`${e.id}\\\`[^\\n]*\\|)\\s*(?:Awaiting manual download|Downloaded|Integrated|Tested)\\s*\\|`, 'g');
-      report = report.replace(rowRe, `$1 ${statusText} |`);
+      if (available[e.id]) {
+        const upgradeRe = new RegExp(`(\\|[^\\n]*\\\`${e.id}\\\`[^\\n]*\\|)\\s*Awaiting manual download\\s*\\|`, 'g');
+        report = report.replace(upgradeRe, '$1 Downloaded |');
+      } else {
+        const resetRe = new RegExp(`(\\|[^\\n]*\\\`${e.id}\\\`[^\\n]*\\|)\\s*(?:Downloaded|Integrated|Tested)\\s*\\|`, 'g');
+        report = report.replace(resetRe, '$1 Awaiting manual download |');
+      }
     }
     writeFileSync(REPORT_PATH, report);
   }

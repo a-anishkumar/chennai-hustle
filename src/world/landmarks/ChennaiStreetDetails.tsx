@@ -321,9 +321,13 @@ export function ChennaiStreetDetails() {
             <boxGeometry args={[6.5, 1.0, 0.22]} />
             <meshStandardMaterial map={signs.construction} />
           </mesh>
-          {/* Construction Workers with Tools */}
+          {/* Construction Workers with Tools (uses Sketchfab animated worker when downloaded) */}
           <group position={[-2.5, 0, 7.8]} rotation={[0, 0.4, 0]}>
-            <AnimatedHumanNpc variant="soldier" anim="idle" prop="tools" />
+            <SketchfabSlot
+              id="construction_worker"
+              maxDist={120}
+              fallback={<AnimatedHumanNpc variant="soldier" anim="idle" prop="tools" />}
+            />
           </group>
           <group position={[1.8, 0, 7.5]} rotation={[0, -0.5, 0]}>
             <AnimatedHumanNpc variant="xbot" anim="walk" tintColor="#eab308" prop="tools" />

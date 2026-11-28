@@ -381,16 +381,25 @@ export function PlayerController() {
       <CapsuleCollider args={[0.55, 0.38]} position={[0, 0.95, 0]} />
 
       <group ref={meshGroupRef}>
-        {/* Player Character: Skeletal Animated Chennai Human on foot or seated on vehicles */}
+        {/* Player Character: Skeletal Animated Chennai Human on foot or seated on open vehicles */}
         {currentVehicle === 'foot' ? (
           <AnimatedPlayerMesh isMoving={movingAnim} isSprinting={sprintAnim} />
-        ) : (
-          <group position={[0, isCycle || isBike ? 0.65 : 0.45, 0]}>
+        ) : !isCab ? (
+          <group
+            position={[
+              0,
+              isCycle ? 0.44 : isBike ? 0.34 : isAuto ? 0.16 : 0.42,
+              isAuto ? 0.35 : isCycle || isBike ? -0.06 : 0,
+            ]}
+            scale={isAuto || isCycle || isBike ? 0.86 : 1}
+          >
             <AnimatedHumanNpc variant="xbot" anim="idle" tintColor="#f97316" prop="bag" sitting />
             {night && (
               <pointLight position={[0, 1.0, 2.2]} color="#fef08a" intensity={10} distance={22} decay={2} />
             )}
           </group>
+        ) : (
+          night && <pointLight position={[0, 1.0, 2.2]} color="#fef08a" intensity={10} distance={22} decay={2} />
         )}
 
         {/* Borrowed Bicycle */}

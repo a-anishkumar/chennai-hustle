@@ -518,7 +518,7 @@ export function AnimatedHumanNpc({
       variant === 'michelle'
         ? 'female_pedestrian'
         : variant === 'soldier'
-          ? 'construction_worker'
+          ? 'police_officer'
           : seed % 4 === 1
             ? 'female_pedestrian'
             : 'male_pedestrian';

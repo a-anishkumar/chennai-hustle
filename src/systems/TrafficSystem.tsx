@@ -11,6 +11,7 @@ import {
   createCarGeometries,
 } from '../world/VehicleGeometries';
 import { OnlineModel } from '../world/OnlineModel';
+import { isSketchfabModelDownloaded } from '../config/sketchfabCatalog';
 import { SketchfabSlot } from '../world/SketchfabModel';
 
 type VehicleKind = 'auto' | 'bus' | 'bike' | 'car';
@@ -71,6 +72,38 @@ const SIGNAL_CORNERS: [number, number][] = [
   [MIN_X + 9, MAX_Z - 9],
 ];
 
+type LoopSketchfabId = 'auto_rickshaw' | 'mtc_bus' | 'scooter' | 'taxi_car';
+
+const LOOP_VEHICLE_SPECS: {
+  kind: VehicleKind;
+  sketchfabId: LoopSketchfabId;
+  count: number;
+  speed: number;
+  colors: string[];
+}[] = [
+  { kind: 'auto', sketchfabId: 'auto_rickshaw', count: 10, speed: 13, colors: ['#facc15'] },
+  { kind: 'bus', sketchfabId: 'mtc_bus', count: 4, speed: 9.5, colors: ['#dc2626', '#2563eb'] },
+  { kind: 'bike', sketchfabId: 'scooter', count: 8, speed: 18, colors: ['#38bdf8', '#f97316', '#10b981'] },
+  { kind: 'car', sketchfabId: 'taxi_car', count: 6, speed: 14, colors: ['#f8fafc', '#94a3b8', '#e2e8f0'] },
+];
+
+const LOOP_SLOTS: { idx: number; kind: VehicleKind; sketchfabId: LoopSketchfabId }[] = [];
+{
+  let slotIdx = 0;
+  for (const sp of LOOP_VEHICLE_SPECS) {
+    for (let i = 0; i < sp.count; i++) {
+      LOOP_SLOTS.push({ idx: slotIdx++, kind: sp.kind, sketchfabId: sp.sketchfabId });
+    }
+  }
+}
+
+const HAS_SKETCHFAB_LOOP: Record<VehicleKind, boolean> = {
+  auto: isSketchfabModelDownloaded('auto_rickshaw'),
+  bus: isSketchfabModelDownloaded('mtc_bus'),
+  bike: isSketchfabModelDownloaded('scooter'),
+  car: isSketchfabModelDownloaded('taxi_car'),
+};
+
 export function TrafficSystem() {
   const autoBodyRef = useRef<THREE.InstancedMesh>(null);
   const autoTrimRef = useRef<THREE.InstancedMesh>(null);
@@ -124,17 +157,12 @@ export function TrafficSystem() {
   );
 
   const agentsRef = useRef<TrafficAgent[]>([]);
+  const loopGroupRefs = useRef<(THREE.Group | null)[]>([]);
 
   useEffect(() => {
     const list: TrafficAgent[] = [];
-    const specs: { kind: VehicleKind; count: number; speed: number; colors: string[] }[] = [
-      { kind: 'auto', count: 10, speed: 13, colors: ['#facc15'] },
-      { kind: 'bus', count: 4, speed: 9.5, colors: ['#dc2626', '#2563eb'] },
-      { kind: 'bike', count: 8, speed: 18, colors: ['#38bdf8', '#f97316', '#10b981'] },
-      { kind: 'car', count: 6, speed: 14, colors: ['#f8fafc', '#94a3b8', '#e2e8f0'] },
-    ];
     let idx = 0;
-    for (const sp of specs) {
+    for (const sp of LOOP_VEHICLE_SPECS) {
       for (let i = 0; i < sp.count; i++) {
         const lane: 1 | -1 = idx % 2 === 0 ? 1 : -1;
         const progress = (idx * 35) % PERIMETER;
@@ -166,10 +194,10 @@ export function TrafficSystem() {
       items.forEach((a, i) => mesh.setColorAt(i, col.set(a.color)));
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     };
-    applyColors(autoBodyRef.current, groups.auto);
-    applyColors(busBodyRef.current, groups.bus);
-    applyColors(bikeBodyRef.current, groups.bike);
-    applyColors(carBodyRef.current, groups.car);
+    if (!HAS_SKETCHFAB_LOOP.auto) applyColors(autoBodyRef.current, groups.auto);
+    if (!HAS_SKETCHFAB_LOOP.bus) applyColors(busBodyRef.current, groups.bus);
+    if (!HAS_SKETCHFAB_LOOP.bike) applyColors(bikeBodyRef.current, groups.bike);
+    if (!HAS_SKETCHFAB_LOOP.car) applyColors(carBodyRef.current, groups.car);
   }, []);
 
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -209,7 +237,7 @@ export function TrafficSystem() {
       }
       const hs = sampleLoop(heroProgressRef.current, 1);
       heroTruckRef.current.position.set(hs.x, 0, hs.z);
-      heroTruckRef.current.rotation.y = hs.rotY - Math.PI / 2;
+      heroTruckRef.current.rotation.y = hs.rotY;
     }
 
     // Police, Ambulance, Taxi, Water Truck, Trash Truck, R15, KTM & Duke
@@ -340,6 +368,20 @@ export function TrafficSystem() {
       const leanZ = a.kind === 'bike' ? Math.cos(a.weavePhase) * 0.08 : a.kind === 'auto' ? Math.cos(a.weavePhase) * 0.03 : 0;
       const suspY = a.speed > 1 ? Math.abs(Math.sin(a.progress * 0.55)) * 0.03 : 0;
       const brakePitch = blocked && a.speed > 0.5 ? 0.035 : 0;
+
+      if (HAS_SKETCHFAB_LOOP[a.kind]) {
+        const grp = loopGroupRefs.current[i];
+        if (grp) {
+          const dist2 = dxP * dxP + dzP * dzP;
+          grp.visible = dist2 < 210 * 210;
+          if (grp.visible) {
+            grp.position.set(a.x, suspY, a.z);
+            grp.rotation.set(brakePitch, a.rotY, leanZ);
+          }
+        }
+        continue;
+      }
+
       dummy.position.set(a.x, suspY, a.z);
       dummy.rotation.set(brakePitch, a.rotY, leanZ);
       dummy.scale.set(1, 1, 1);
@@ -431,53 +473,91 @@ export function TrafficSystem() {
         );
       })}
 
-      {/* 10 Auto-Rickshaws */}
-      <instancedMesh ref={autoBodyRef} args={[geos.auto.body, undefined, 10]} castShadow frustumCulled={false}>
-        <meshStandardMaterial roughness={0.45} />
-      </instancedMesh>
-      <instancedMesh ref={autoTrimRef} args={[geos.auto.trim, undefined, 10]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </instancedMesh>
-      <instancedMesh ref={autoLightsRef} args={[geos.auto.lights, undefined, 10]} frustumCulled={false}>
-        <meshStandardMaterial ref={headlightMatRef} color="#fef08a" emissive="#fde047" emissiveIntensity={0.4} />
-      </instancedMesh>
+      {/* Sketchfab Real 3D Loop Traffic Vehicles (Culled at 210m) */}
+      {LOOP_SLOTS.map((slot) =>
+        HAS_SKETCHFAB_LOOP[slot.kind] ? (
+          <group
+            key={`loop_sf_${slot.idx}`}
+            ref={(el) => {
+              loopGroupRefs.current[slot.idx] = el;
+            }}
+          >
+            <SketchfabSlot id={slot.sketchfabId} maxDist={210} castShadow={false} fallback={null} />
+          </group>
+        ) : null
+      )}
 
-      {/* 4 MTC Buses */}
-      <instancedMesh ref={busBodyRef} args={[geos.bus.body, undefined, 4]} castShadow frustumCulled={false}>
-        <meshStandardMaterial roughness={0.5} />
-      </instancedMesh>
-      <instancedMesh ref={busTrimRef} args={[geos.bus.trim, undefined, 4]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color="#0f172a" roughness={0.6} />
-      </instancedMesh>
-      <instancedMesh ref={busLightsRef} args={[geos.bus.lights, undefined, 4]} frustumCulled={false}>
-        <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.2} />
-      </instancedMesh>
+      {/* Fallback 10 Auto-Rickshaws */}
+      {!HAS_SKETCHFAB_LOOP.auto && (
+        <>
+          <instancedMesh ref={autoBodyRef} args={[geos.auto.body, undefined, 10]} castShadow frustumCulled={false}>
+            <meshStandardMaterial roughness={0.45} />
+          </instancedMesh>
+          <instancedMesh ref={autoTrimRef} args={[geos.auto.trim, undefined, 10]} castShadow frustumCulled={false}>
+            <meshStandardMaterial color="#1e293b" roughness={0.8} />
+          </instancedMesh>
+          <instancedMesh ref={autoLightsRef} args={[geos.auto.lights, undefined, 10]} frustumCulled={false}>
+            <meshStandardMaterial ref={headlightMatRef} color="#fef08a" emissive="#fde047" emissiveIntensity={0.4} />
+          </instancedMesh>
+        </>
+      )}
 
-      {/* 8 Scooters/Bikes */}
-      <instancedMesh ref={bikeBodyRef} args={[geos.bike.body, undefined, 8]} castShadow frustumCulled={false}>
-        <meshStandardMaterial roughness={0.4} metalness={0.2} />
-      </instancedMesh>
-      <instancedMesh ref={bikeTrimRef} args={[geos.bike.trim, undefined, 8]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color="#0f172a" roughness={0.7} />
-      </instancedMesh>
-      <instancedMesh ref={bikeLightsRef} args={[geos.bike.lights, undefined, 8]} frustumCulled={false}>
-        <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.5} />
-      </instancedMesh>
+      {/* Fallback 4 MTC Buses */}
+      {!HAS_SKETCHFAB_LOOP.bus && (
+        <>
+          <instancedMesh ref={busBodyRef} args={[geos.bus.body, undefined, 4]} castShadow frustumCulled={false}>
+            <meshStandardMaterial roughness={0.5} />
+          </instancedMesh>
+          <instancedMesh ref={busTrimRef} args={[geos.bus.trim, undefined, 4]} castShadow frustumCulled={false}>
+            <meshStandardMaterial color="#0f172a" roughness={0.6} />
+          </instancedMesh>
+          <instancedMesh ref={busLightsRef} args={[geos.bus.lights, undefined, 4]} frustumCulled={false}>
+            <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.2} />
+          </instancedMesh>
+        </>
+      )}
 
-      {/* 6 Sedan Cars */}
-      <instancedMesh ref={carBodyRef} args={[geos.car.body, undefined, 6]} castShadow frustumCulled={false}>
-        <meshStandardMaterial roughness={0.3} metalness={0.35} />
-      </instancedMesh>
-      <instancedMesh ref={carTrimRef} args={[geos.car.trim, undefined, 6]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color="#0f172a" roughness={0.45} />
-      </instancedMesh>
-      <instancedMesh ref={carLightsRef} args={[geos.car.lights, undefined, 6]} frustumCulled={false}>
-        <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.5} />
-      </instancedMesh>
+      {/* Fallback 8 Scooters/Bikes */}
+      {!HAS_SKETCHFAB_LOOP.bike && (
+        <>
+          <instancedMesh ref={bikeBodyRef} args={[geos.bike.body, undefined, 8]} castShadow frustumCulled={false}>
+            <meshStandardMaterial roughness={0.4} metalness={0.2} />
+          </instancedMesh>
+          <instancedMesh ref={bikeTrimRef} args={[geos.bike.trim, undefined, 8]} castShadow frustumCulled={false}>
+            <meshStandardMaterial color="#0f172a" roughness={0.7} />
+          </instancedMesh>
+          <instancedMesh ref={bikeLightsRef} args={[geos.bike.lights, undefined, 8]} frustumCulled={false}>
+            <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.5} />
+          </instancedMesh>
+        </>
+      )}
+
+      {/* Fallback 6 Sedan Cars */}
+      {!HAS_SKETCHFAB_LOOP.car && (
+        <>
+          <instancedMesh ref={carBodyRef} args={[geos.car.body, undefined, 6]} castShadow frustumCulled={false}>
+            <meshStandardMaterial roughness={0.3} metalness={0.35} />
+          </instancedMesh>
+          <instancedMesh ref={carTrimRef} args={[geos.car.trim, undefined, 6]} castShadow frustumCulled={false}>
+            <meshStandardMaterial color="#0f172a" roughness={0.45} />
+          </instancedMesh>
+          <instancedMesh ref={carLightsRef} args={[geos.car.lights, undefined, 6]} frustumCulled={false}>
+            <meshStandardMaterial color="#fef08a" emissive="#fde047" emissiveIntensity={1.5} />
+          </instancedMesh>
+        </>
+      )}
 
       {/* Delivery Van Driving on Loop (Sketchfab Shvan '92 when available, else Khronos Truck) */}
       <group ref={heroTruckRef}>
-        <SketchfabSlot id="delivery_truck" maxDist={260} fallback={<OnlineModel url={MILK_TRUCK_URL} scale={1.15} />} />
+        <SketchfabSlot
+          id="delivery_truck"
+          maxDist={260}
+          fallback={
+            <group rotation={[0, -Math.PI / 2, 0]}>
+              <OnlineModel url={MILK_TRUCK_URL} scale={1.15} />
+            </group>
+          }
+        />
       </group>
 
       {/* Police Patrol SUV */}

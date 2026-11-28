@@ -47,7 +47,6 @@ export function App() {
   const quality = useGameStore((s) => s.quality);
   const isStarted = useGameStore((s) => s.isStarted);
   const colorBlind = useGameStore((s) => s.colorBlind);
-  const dpr: [number, number] = quality === 'high' ? [1, 1.25] : quality === 'medium' ? [0.85, 1] : [0.7, 0.85];
 
   return (
     <div
@@ -60,7 +59,7 @@ export function App() {
     >
       <Canvas
         shadows={quality !== 'low'}
-        dpr={dpr}
+        dpr={[0.85, 1.2]}
         camera={{ fov: 55, near: 0.2, far: 1400, position: [-102, 6, 72] }}
         gl={{
           antialias: quality !== 'low',

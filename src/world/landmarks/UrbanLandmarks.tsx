@@ -108,7 +108,7 @@ export function UrbanLandmarks() {
         {/* Tiered Gopuram Tower (replaced by Sketchfab South Indian Temple Kit when downloaded) */}
         <SketchfabSlot
           id="hindu_temple"
-          position={[0, 0, 12]}
+          position={[0, 0, 29]}
           maxDist={260}
           fallback={
             <>

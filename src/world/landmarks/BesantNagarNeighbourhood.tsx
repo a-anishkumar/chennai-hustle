@@ -615,9 +615,69 @@ export function BesantNagarNeighbourhood() {
         />
       ))}
 
-      {/* ── Besant Nagar Commercial Shop Strip & Tea Kadai ───────────────────── */}
+      {/* ── Besant Nagar Commercial Shop Strip, Bhelpuri Stall & Tea Kadai ────── */}
       <ShopRow x={115} z={-72} count={4} shopW={5.5} night={night} />
       <TeaKadai x={282} z={18} rotY={-Math.PI / 2} night={night} />
+      <group position={[232, 0, -25]} rotation={[0, 0, 0]}>
+        <RigidBody type="fixed" colliders={false}>
+          <CuboidCollider args={[2.5, 2.2, 1.8]} position={[0, 2.2, 0]} />
+        </RigidBody>
+        <SketchfabSlot
+          id="indian_shop"
+          maxDist={170}
+          fallback={
+            <mesh position={[0, 1.5, 0]} castShadow>
+              <boxGeometry args={[4.2, 3.0, 2.8]} />
+              <meshStandardMaterial color="#f59e0b" roughness={0.8} />
+            </mesh>
+          }
+        />
+      </group>
+
+      {/* ── Besant Nagar Residential Apartment Complex (Brick Urban Block) ────── */}
+      <group position={[-252, 0, -72]} rotation={[0, Math.PI, 0]}>
+        <RigidBody type="fixed" colliders={false}>
+          <CuboidCollider args={[5.5, 7, 5.5]} position={[0, 7, 0]} />
+        </RigidBody>
+        <SketchfabSlot
+          id="apartment_block"
+          maxDist={260}
+          fallback={
+            <mesh position={[0, 7, 0]} castShadow receiveShadow>
+              <boxGeometry args={[11, 14, 11]} />
+              <meshStandardMaterial color="#b45309" roughness={0.85} />
+            </mesh>
+          }
+        />
+      </group>
+
+      {/* ── Utility Poles & Roadside Billboard ────────────────────────────────── */}
+      {[188, 252].map((ux, ui) => (
+        <group key={`upole_${ui}`} position={[ux, 0, -108]}>
+          <SketchfabSlot
+            id="utility_pole"
+            maxDist={150}
+            fallback={
+              <mesh position={[0, 3.2, 0]} castShadow>
+                <cylinderGeometry args={[0.1, 0.14, 6.4, 6]} />
+                <meshStandardMaterial color="#475569" roughness={0.8} />
+              </mesh>
+            }
+          />
+        </group>
+      ))}
+      <group position={[62, 0, -102]} rotation={[0, -0.35, 0]}>
+        <SketchfabSlot
+          id="billboard"
+          maxDist={160}
+          fallback={
+            <mesh position={[0, 2.25, 0]} castShadow>
+              <boxGeometry args={[3.2, 2.0, 0.25]} />
+              <meshStandardMaterial color="#1e293b" />
+            </mesh>
+          }
+        />
+      </group>
 
       {/* ── Banyan Trees & Coconut Palms at Besant Nagar Pockets ───────────────── */}
       <BanyanTree x={95} z={-50} />
